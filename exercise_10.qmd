@@ -1,0 +1,308 @@
+---
+title: "exercise 10"
+format: html
+date: 4-6-26
+---
+
+
+```{r}
+library(tidyverse)
+library(skimr)
+library(ggplot2)
+library(broom)
+
+f <- "https://raw.githubusercontent.com/difiore/ada-datasets/refs/heads/main/AVONETdataset1.csv"
+
+d <- read_csv(f, col_names = TRUE)
+
+d <- d %>%
+  select(Species1, Family1, Order1, Beak.Length_Culmen, Beak.Width, Beak.Depth, Tarsus.Length, Wing.Length, Tail.Length, Mass, Habitat, Migration, Trophic.Level, Trophic.Niche, Min.Latitude, Max.Latitude, Centroid.Latitude, Primary.Lifestyle, Range.Size)
+
+head(d)
+
+skim(d)
+
+str(d)
+
+#there are 7 categorical variables and 12 numeric. 
+#species1, family1, order1, habitat, trophic level trophic niche and primary lifestyle are categorical variables. 
+
+
+```
+
+You can add options to executable code like this 
+
+```{r}
+
+#step 1, make boxplots of log(Mass) in relation to Trophic.level and Migration 
+
+p1 <- d %>% filter_out(is.na(Trophic.Level)) %>%
+  ggplot(aes(x = Trophic.Level, y = log(Mass)))+
+  geom_boxplot() +
+  theme_classic()
+
+p2 <- d %>% filter_out(is.na(Migration)) %>%
+  mutate(Migration = as.factor(Migration))%>%
+  ggplot(aes(x = Migration, y = log(Mass)))+
+  geom_boxplot()+
+  theme_classic()
+```
+Step 2 run linear models using the lm() function to look at the relationship between log(Mass) and trophic.level and log(mass) and migration
+then examine the output of the linear models, is log(Mass) associated with either Trophic.Level or Migration category? is the F statistic large enough to reject the null hypothesis of an F value of zero. 
+
+```{r}
+
+m1 <- lm(data = d, log(Mass) ~ Trophic.Level)
+summary(m1)
+tidy(m1)
+
+m2 <- lm(data = d, log(Mass) ~ Migration)
+summary(m2)
+
+tidy(m2)
+
+#for both the F statistic is large enough to reject the null hypothesis. 
+
+#given the regression coefficients returned for your Migration model, which migration categories are different than the reference level
+
+d$Migration <- d %>% mutate(Migration = as.factor(Migration))%>%
+  mutate(Migration = relevel(Migration, ref = "3"))
+
+m3 <- lm(data = d$Migration, log(Mass) ~ Migration)
+summary(m3)
+
+#the different levels of migration are also different from one another
+```
+
+step 3 conduct a post-hoc Tukey Honest Significant Differences test to also evaluate which Migration categories differ “significantly” from one another
+```{r}
+
+m3 <- aov(log(Mass) ~ Migration, data = d$Migration)
+
+posthoc <- TukeyHSD(m3, which = "Migration", ordered = TRUE, conf.level = 0.95)
+plot(posthoc)
+
+#they are all significantly different
+```
+
+Use a permutation approach to inference to generate a null distribution of F statistic values for the model of log(Mass) in relation to Trophic.Level and calculate a p value for your original F statistic.
+
+```{r}
+library(infer)
+
+#original F statistic
+
+original.F <- aov(data = d, log(Mass) ~ Trophic.Level) %>%
+  tidy() %>%
+  filter(term == "Trophic.Level") %>%
+  pull(statistic)
+
+summary(original.F)
+tidy(m1)
+
+d <- d %>%
+  mutate(logMass = log(Mass))
+
+#permuted F
+
+permuted.F <- d %>%
+  specify(logMass ~ Trophic.Level) %>%
+  hypothesise(null = "independence") %>%
+  generate(reps = 1000, type = "permute") %>%
+  calculate(stat = "F")
+
+visualize(permuted.F) + shade_p_value(obs_stat = original.F, direction = "greater")
+
+p.value <- permuted.F %>%
+  get_p_value(obs_stat = original.F, direction = "greater")
+
+#p-value of 0
+```
+
+Challenge 2 data wrangling plus one- and two-factor ANOVA
+
+step 1 Create the following two new variables and add them to AVONET dataset:
+Relative beak length, which you should calculate as the residual of log(Beak.Length_Culmen) on log(Mass).
+Relative tarsus length, which you should calculate as the residual of log(Tarsus.Length) on log(Mass).
+```{r}
+
+#transform the variables into the log of the variables 
+d <- d %>% mutate(logMass = log(Mass),
+                  logRS = log(Range.Size),
+                  logBeak = log(Beak.Length_Culmen),
+                  logTarsus = log(Tarsus.Length),
+                  Migration = as.factor(Migration))
+
+relBeak <- lm(logBeak ~  logMass, data = d)
+relTarsus <- lm(logTarsus ~ logMass, data = d)
+
+d <- d %>% mutate(relBeak = relBeak$residuals,
+                  relTarsus = relTarsus$residuals)
+
+
+```
+
+Step 2 Make a boxplot or violin plot of your new relative tarsus length variable in relation to Primary.Lifestyle and of your new relative beak length variable in relation to Trophic.Niche
+
+```{r}
+
+p3 <- ggplot(data = d, aes(x = Primary.Lifestyle, y = relTarsus)) +
+  geom_violin(fill = "lightblue") +
+  theme_classic()
+
+p4 <- ggplot(data = d, aes(x = Trophic.Niche, y = relBeak)) +
+  geom_violin(fill = "lightblue") +
+  theme_classic()
+
+```
+Step 3 
+Run ANOVA analyses to look at the association between geographic range size and the variable Migration. You should first drop those observations for which Migration is not scored and also look at the distribution of the variable Range.Size to decide whether and how it might need to be transformed. Based on the global model, is range size associated with form of migration? How much of the variance in your measure of range size is associated with Migration behavior style?
+
+Given the regression coefficients returned in the output of the model, which Migration categor(ies) are different than the reference level? What level is the reference level? Relevel and assess differences among the remaining pair of Migration categories. Also conduct a post-hoc Tukey Honest Significant Differences test to also evaluate which Migration categories differ “significantly” from one another (see Module 20).
+```{r}
+
+names(d)
+
+d <- d %>%
+  drop_na(Migration)%>%
+  mutate(logrange.size = log(Range.Size))
+
+hist(log(d$Range.Size))
+
+m4 <- aov(logrange.size ~ Migration, data = d)
+summary(m4)
+tidy(m4)
+
+summary.lm(m4) #to find the R squared value
+
+#yes based on the global model, range size is associated with migration form. However, the R squared says only 5.4% of the variation is associated with migration behavior style. 
+
+d$Migration <- d %>%
+  mutate(Migration = relevel(Migration, ref = "3"))
+
+m5 <- aov(data = d$Migration, logrange.size ~ Migration)
+summary(m5)
+
+#the original reference level is 1, all of the migration categories are different from each other. 
+
+posthoc <- TukeyHSD(m5, which = "Migration", ordered = TRUE, conf.level = 0.95)
+plot(posthoc)
+
+#all migration categories differ significantly from one another. 
+
+
+```
+
+Step 4
+
+Winnow your original data to just consider birds from the Infraorder “Passeriformes” (song birds).
+
+Run separate one-factor ANOVA analyses to look at the association between [1] relative beak length and Primary.Lifestyle and between [2] relative beak length and Trophic.Level. In doing so…
+
+Make boxplots of response variable by each predictor and by the combination of predictors.
+
+Run linear models for each predictor separately and interpret the model output.
+```{r}
+
+pass <- d %>% 
+  filter(Order1 == "Passeriformes")
+
+m1 <- aov(relBeak ~ Primary.Lifestyle, data = pass)
+summary(m1)
+
+boxp1 <- ggplot(data = pass, aes(x = Primary.Lifestyle, y = relBeak))+
+  geom_boxplot()+
+  geom_jitter(alpha = 0.5)
+
+
+m2 <- aov(relBeak ~ Trophic.Level, data = pass)
+
+summary(m2)
+
+boxp2 <- ggplot(data = pass, aes(x = Trophic.Level, y = relBeak))+
+  geom_boxplot()+
+  geom_jitter(alpha = 0.5)
+
+
+```
+
+Step 5 
+Run a two-factor model to look at the association between relative beak length and both Primary.Lifestyle and Trophic.Level among the passeriforms. Based on the model output, what would you conclude about how relative beak length is related to these two variables?
+
+```{r}
+
+
+m3 <- aov(relBeak ~ Primary.Lifestyle + Trophic.Level, data = pass)
+summary(m3)
+
+
+
+```
+Step 6
+Finally, run an additional two-way model with the same dataset and predictors, but adding the possibility of an interaction term.
+
+Based on the model output, what would you now conclude about how relative beak length is related to these two variables?
+```{r}
+
+m4 <- aov(relBeak ~ Primary.Lifestyle + Trophic.Level + Primary.Lifestyle:Trophic.Level, data = pass)
+summary(m4)
+
+summary.lm(m4)
+
+#they are all significant predictors of relative beak length
+
+```
+
+Step 7 Use the interaction.plot() and either the plot_model() or emmip() function to visualize the interaction between Primary.Lifestyle and Trophic.Level, based on both [1] the raw dataset and [2] your model that includes an interaction term
+
+```{r}
+
+plot_model(m4, type = "emm", terms = c("Primary.Lifestyle", "Trophic.Level"))
+
+emmip(m4, Trophic.Level ~ Primary.Lifestyle, CIs = TRUE)
+
+
+```
+
+Use this approach to see whether variances in across groups in your various models (e.g., for relative beak length ~ trophic level) are roughly equal. Additionally, do a visual check of whether observations and model residuals within groups look to be normally distributed.
+
+
+```{r}
+
+
+
+
+
+```
+
+
+
+
+
+
+
+```{r}
+
+library(ggpubr)
+
+stats <- pass %>%
+  group_by(Trophic.Level)%>%
+  summarise(sd = sd(relBeak, na.rm = TRUE)) %>% pull(sd)
+
+(sd_ratio <- max(stats)/min(stats)) #[1] 1.335464
+#the ratio is less than 2 so we can assume that there is "equal" variance 
+
+#visually check 
+
+p1 <- ggplot(data = pass, aes(x = relBeak)) +
+  geom_histogram()+
+  facet_wrap(~Trophic.Level)+
+  theme_classic()
+
+residual.tbl <- tibble(residuals = m2$residuals, Trophic.Level = m2$model$Trophic.Level)
+
+p2 <- ggqqplot(data = m6data, x = "residuals") + facet_wrap(~Trophic.Level)
+plot_grid(p1, p2, nrow=2)
+
+```
+
